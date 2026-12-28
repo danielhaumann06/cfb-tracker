@@ -6,7 +6,14 @@ import { PageNav } from './PageNav'
 import { PullToRefresh } from './PullToRefresh'
 import { TopTabs } from './TopTabs'
 
-export function AppShell({ children }: { children: ReactNode }) {
+export function AppShell({
+  children,
+  showPlayoff = false,
+}: {
+  children: ReactNode
+  // Only true while the College Football Playoff is under way.
+  showPlayoff?: boolean
+}) {
   const pathname = usePathname()
   const isHome = pathname === '/'
 
@@ -19,7 +26,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           : { paddingBottom: 'calc(4.5rem + env(safe-area-inset-bottom))' }
       }
     >
-      {!isHome && <TopTabs />}
+      {!isHome && <TopTabs showPlayoff={showPlayoff} />}
       <PullToRefresh>{children}</PullToRefresh>
       {!isHome && <PageNav />}
     </div>
