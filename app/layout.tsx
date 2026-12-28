@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { AppShell } from "@/components/AppShell";
 import { THEME_TEAM_COOKIE, parseThemeTeamCookie } from "@/lib/teams";
 import { getTeamSummary } from "@/lib/espn";
+import { isPlayoffActive } from "@/lib/playoff";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -52,7 +53,10 @@ export async function generateViewport(): Promise<Viewport> {
 export default async function RootLayout({
   children,
 }: LayoutProps<"/">) {
-  const color = await getThemeColor();
+  const [color, showPlayoff] = await Promise.all([
+    getThemeColor(),
+    isPlayoffActive(),
+  ]);
 
   return (
     <html
@@ -61,7 +65,7 @@ export default async function RootLayout({
       style={{ ["--seq-fill" as string]: `#${color}` }}
     >
       <body className="min-h-full flex flex-col pt-[env(safe-area-inset-top)]">
-        <AppShell>{children}</AppShell>
+        <AppShell showPlayoff={showPlayoff}>{children}</AppShell>
       </body>
     </html>
   );

@@ -19,6 +19,7 @@ const staticRoutes = [
   '/scores',
   '/polls',
   '/conferences',
+  '/playoff',
   '/rankings/national',
   '/team/nebraska-cornhuskers',
   '/team/oregon-ducks',
@@ -52,4 +53,14 @@ test('opens a game page', async ({ page }) => {
 test('health of the scores API', async ({ request }) => {
   const res = await request.get('/api/scores')
   expect(res.ok()).toBe(true)
+})
+
+// The playoff bracket links to every CFP game; open one so the fight
+// arena (3D scene) gets a smoke test too.
+test('opens a playoff game', async ({ page }) => {
+  await page.goto('/playoff')
+  const link = page.locator('a[href^="/playoff/"]').first()
+  test.skip((await link.count()) === 0, 'No playoff games posted yet')
+  const href = await link.getAttribute('href')
+  await expectHealthy(page, href!)
 })
