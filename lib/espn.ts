@@ -1,3 +1,9 @@
+import {
+  buildSeasonWeeks,
+  REGULAR_SEASON,
+  type SeasonWeekOption,
+} from './seasonWeeks'
+
 /* eslint-disable @typescript-eslint/no-explicit-any -- boundary parsing of ESPN's untyped JSON */
 
 const SITE_BASE =
@@ -309,12 +315,10 @@ export interface ScheduleGame {
   away: ScheduleTeam
 }
 
-export interface ConferenceWeekOption {
-  week: number
-  label: string
-}
+export type ConferenceWeekOption = SeasonWeekOption
 
 export interface ConferenceSchedule {
+  seasonType: number
   weekNumber: number
   weeks: ConferenceWeekOption[]
   games: ScheduleGame[]
@@ -322,12 +326,13 @@ export interface ConferenceSchedule {
 
 export async function getConferenceSchedule(
   groupId: string,
-  week?: number
+  week?: number,
+  seasonType: number = REGULAR_SEASON
 ): Promise<ConferenceSchedule> {
   const params = new URLSearchParams({ groups: groupId })
   if (week != null) {
     params.set('week', String(week))
-    params.set('seasontype', '2')
+    params.set('seasontype', String(seasonType))
   }
 
   const [res, allTeams] = await Promise.all([
@@ -336,19 +341,14 @@ export async function getConferenceSchedule(
     }),
     getAllTeams(),
   ])
-  if (!res.ok) return { weekNumber: week ?? 1, weeks: [], games: [] }
+  if (!res.ok) return { seasonType, weekNumber: week ?? 1, weeks: [], games: [] }
   const data = await res.json()
   const slugById = new Map(allTeams.map((t) => [t.id, t.slug]))
 
-  // The scoreboard's own calendar lists every regular-season week (label +
-  // date range) regardless of which week was requested - use it to build
-  // the week picker rather than hardcoding a week count.
-  const regularSeason = (data.leagues?.[0]?.calendar ?? []).find(
-    (c: any) => c.value === '2'
-  )
-  const weeks: ConferenceWeekOption[] = (regularSeason?.entries ?? []).map(
-    (e: any) => ({ week: Number(e.value), label: e.label })
-  )
+  // The scoreboard's own calendar lists every week of the season (regular
+  // season + postseason) regardless of which week was requested - use it to
+  // build the week picker rather than hardcoding a week count.
+  const weeks = buildSeasonWeeks(data.leagues?.[0]?.calendar)
 
   const mapScheduleTeam = (competitor: any): ScheduleTeam => {
     const curatedRank = competitor.curatedRank?.current
@@ -383,6 +383,7 @@ export async function getConferenceSchedule(
   })
 
   return {
+    seasonType: data.season?.type ?? seasonType,
     weekNumber: data.week?.number ?? week ?? 1,
     weeks,
     games,
@@ -415,6 +416,7 @@ export interface ScoreboardGame {
 }
 
 export interface ScoreboardWeek {
+  seasonType: number
   weekNumber: number
   weeks: ConferenceWeekOption[]
   games: ScoreboardGame[]
@@ -445,11 +447,14 @@ const ALL_FBS_CONFERENCE_GROUPS = [
 // competitor already carries curatedRank (AP rank, 99 = unranked) and
 // conferenceId, so Top 25 / All FBS / by-conference are all just filters
 // over this one merged fetch, not separate per-filter requests.
-export async function getWeekScoreboard(week?: number): Promise<ScoreboardWeek> {
+export async function getWeekScoreboard(
+  week?: number,
+  seasonType: number = REGULAR_SEASON
+): Promise<ScoreboardWeek> {
   const params = new URLSearchParams()
   if (week != null) {
     params.set('week', String(week))
-    params.set('seasontype', '2')
+    params.set('seasontype', String(seasonType))
   }
   const query = params.toString()
 
@@ -470,20 +475,16 @@ export async function getWeekScoreboard(week?: number): Promise<ScoreboardWeek> 
 
   const eventById = new Map<string, any>()
   let weekNumber = week ?? 1
+  let resolvedSeasonType = seasonType
   let weeks: ConferenceWeekOption[] = []
   for (const data of responses) {
     if (!data) continue
     weekNumber = data.week?.number ?? weekNumber
+    resolvedSeasonType = data.season?.type ?? resolvedSeasonType
     if (weeks.length === 0) {
       // Every conference's response carries the same full-season calendar -
       // grab it from whichever response happens to come back first.
-      const regularSeason = (data.leagues?.[0]?.calendar ?? []).find(
-        (c: any) => c.value === '2'
-      )
-      weeks = (regularSeason?.entries ?? []).map((e: any) => ({
-        week: Number(e.value),
-        label: e.label,
-      }))
+      weeks = buildSeasonWeeks(data.leagues?.[0]?.calendar)
     }
     for (const event of data.events ?? []) {
       eventById.set(event.id, event)
@@ -533,6 +534,7 @@ export async function getWeekScoreboard(week?: number): Promise<ScoreboardWeek> 
   })
 
   return {
+    seasonType: resolvedSeasonType,
     weekNumber,
     weeks,
     games,

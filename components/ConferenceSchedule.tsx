@@ -9,6 +9,7 @@ import type {
   ScheduleTeam,
 } from '@/lib/espn'
 import { formatKickoff } from '@/lib/formatKickoff'
+import { findWeekIndex, weekLabel, type SeasonWeekOption } from '@/lib/seasonWeeks'
 
 function TeamLink({ team }: { team: ScheduleTeam }) {
   const content = (
@@ -72,17 +73,22 @@ export function ConferenceSchedule({
   const [schedule, setSchedule] = useState(initialSchedule)
   const [loading, setLoading] = useState(false)
 
-  const currentIndex = schedule.weeks.findIndex(
-    (w) => w.week === schedule.weekNumber
+  const currentIndex = findWeekIndex(
+    schedule.weeks,
+    schedule.seasonType,
+    schedule.weekNumber
   )
-  const currentLabel =
-    schedule.weeks[currentIndex]?.label ?? `Week ${schedule.weekNumber}`
+  const currentLabel = weekLabel(
+    schedule.weeks,
+    schedule.seasonType,
+    schedule.weekNumber
+  )
 
-  async function goToWeek(week: number) {
+  async function goToWeek({ week, seasonType }: SeasonWeekOption) {
     setLoading(true)
     try {
       const res = await fetch(
-        `/api/conference-schedule/${groupId}?week=${week}`
+        `/api/conference-schedule/${groupId}?week=${week}&seasontype=${seasonType}`
       )
       if (res.ok) setSchedule(await res.json())
     } finally {
@@ -102,7 +108,7 @@ export function ConferenceSchedule({
         <div className="mb-2 flex items-center justify-between">
           <button
             type="button"
-            onClick={() => goToWeek(schedule.weeks[currentIndex - 1].week)}
+            onClick={() => goToWeek(schedule.weeks[currentIndex - 1])}
             disabled={currentIndex <= 0}
             aria-label="Previous week"
             className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--foreground)] disabled:opacity-30"
@@ -112,7 +118,7 @@ export function ConferenceSchedule({
           <span className="text-sm font-medium">{currentLabel}</span>
           <button
             type="button"
-            onClick={() => goToWeek(schedule.weeks[currentIndex + 1].week)}
+            onClick={() => goToWeek(schedule.weeks[currentIndex + 1])}
             disabled={
               currentIndex === -1 || currentIndex >= schedule.weeks.length - 1
             }
