@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react'
 import type { ScoreboardWeek } from '@/lib/espn'
 import { FBS_CONFERENCES } from '@/lib/conferences'
+import { findWeekIndex, weekLabel, type SeasonWeekOption } from '@/lib/seasonWeeks'
 import { GameRow } from './GameRow'
 
 type FilterMode = 'top25' | 'all' | string
@@ -26,14 +27,16 @@ export function ScoresList({ initialScoreboard }: { initialScoreboard: Scoreboar
   const [scoreboard, setScoreboard] = useState(initialScoreboard)
   const [loading, setLoading] = useState(false)
 
-  const { weekNumber, weeks, games } = scoreboard
-  const currentIndex = weeks.findIndex((w) => w.week === weekNumber)
-  const currentLabel = weeks[currentIndex]?.label ?? `Week ${weekNumber}`
+  const { seasonType, weekNumber, weeks, games } = scoreboard
+  const currentIndex = findWeekIndex(weeks, seasonType, weekNumber)
+  const currentLabel = weekLabel(weeks, seasonType, weekNumber)
 
-  async function goToWeek(week: number) {
+  async function goToWeek({ week, seasonType }: SeasonWeekOption) {
     setLoading(true)
     try {
-      const res = await fetch(`/api/scores?week=${week}`)
+      const res = await fetch(
+        `/api/scores?week=${week}&seasontype=${seasonType}`
+      )
       if (res.ok) setScoreboard(await res.json())
     } finally {
       setLoading(false)
@@ -59,7 +62,7 @@ export function ScoresList({ initialScoreboard }: { initialScoreboard: Scoreboar
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
-          onClick={() => goToWeek(weeks[currentIndex - 1].week)}
+          onClick={() => goToWeek(weeks[currentIndex - 1])}
           disabled={currentIndex <= 0}
           aria-label="Previous week"
           className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--foreground)] disabled:opacity-30"
@@ -69,7 +72,7 @@ export function ScoresList({ initialScoreboard }: { initialScoreboard: Scoreboar
         <span className="text-sm font-medium">{currentLabel}</span>
         <button
           type="button"
-          onClick={() => goToWeek(weeks[currentIndex + 1].week)}
+          onClick={() => goToWeek(weeks[currentIndex + 1])}
           disabled={currentIndex === -1 || currentIndex >= weeks.length - 1}
           aria-label="Next week"
           className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--foreground)] disabled:opacity-30"

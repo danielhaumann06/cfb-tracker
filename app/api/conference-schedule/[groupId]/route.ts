@@ -1,14 +1,16 @@
 import { getConferenceSchedule } from '@/lib/espn'
+import { parseWeekQuery } from '@/lib/seasonWeeks'
 
 export async function GET(
   request: Request,
   context: RouteContext<'/api/conference-schedule/[groupId]'>
 ) {
   const { groupId } = await context.params
-  const week = new URL(request.url).searchParams.get('week')
+  const query = parseWeekQuery(new URL(request.url).searchParams)
   const schedule = await getConferenceSchedule(
     groupId,
-    week ? Number(week) : undefined
+    query?.week,
+    query?.seasonType
   )
   return Response.json(schedule)
 }

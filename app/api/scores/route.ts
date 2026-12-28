@@ -1,12 +1,8 @@
 import { getWeekScoreboard } from '@/lib/espn'
+import { parseWeekQuery } from '@/lib/seasonWeeks'
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url)
-  const weekParam = searchParams.get('week')
-  const week = weekParam ? Number(weekParam) : undefined
-
-  const scoreboard = await getWeekScoreboard(
-    Number.isFinite(week) ? week : undefined
-  )
+  const query = parseWeekQuery(new URL(request.url).searchParams)
+  const scoreboard = await getWeekScoreboard(query?.week, query?.seasonType)
   return Response.json(scoreboard)
 }
