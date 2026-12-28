@@ -74,3 +74,15 @@ describe('buildFightScript', () => {
     expect(buildFightScript({ homeId: 'H', awayId: 'A', homeScore: 7, awayScore: 7, plays: [] })).toBeNull()
   })
 })
+
+describe('classifyMove', () => {
+  it('acts out each kind of score differently', async () => {
+    const { classifyMove } = await import('@/lib/fightScript')
+    const p = (text: string) => ({ text, type: 'TD' })
+    expect(classifyMove(p('Ryan Wingo 26 Yd pass from Arch Manning (Kick)'), 7)).toBe('special')
+    expect(classifyMove(p('L.J. Phillips Jr. 15 Yd Run (PAT failed)'), 6)).toBe('combo')
+    expect(classifyMove(p('Jane Doe 45 Yd Interception Return (Kick)'), 7)).toBe('leap')
+    expect(classifyMove(p('John Doe 88 Yd Punt Return (Kick)'), 7)).toBe('leap')
+    expect(classifyMove({ text: 'Caden Buhr 31 Yd Field Goal', type: 'FG' }, 3)).toBe('strike')
+  })
+})

@@ -16,8 +16,19 @@ export interface ScoringPlay {
   clock: string
 }
 
+// How a score is acted out:
+// - special: passing TD -> energy blast (a pass is a projectile)
+// - leap: defensive or return TD -> jumping strike out of nowhere
+// - combo: rushing TD -> punch combo
+// - strike: field goal, safety, anything else -> single punch
+// - finisher: the closing KO
+export type FightMove = 'special' | 'leap' | 'combo' | 'strike' | 'finisher'
+
 export interface FightStep {
   attacker: Side
+  move: FightMove
+  // Shouted on screen for the flashier moves.
+  callout: string | null
   points: number
   label: string
   text: string
@@ -37,6 +48,30 @@ export interface FightScript {
 // saved for the finishing blow, so the KO always closes the show even when
 // the loser scored last.
 const KO_RESERVE = 0.15
+
+const CALLOUTS: Partial<Record<FightMove, string>> = {
+  special: 'Air Raid!',
+  leap: 'Pick Six!',
+  combo: 'Ground Pound!',
+}
+
+export function classifyMove(play: Pick<ScoringPlay, 'text' | 'type'>, points: number): FightMove {
+  const text = play.text.toLowerCase()
+  if (points < 6) return 'strike'
+  if (/\b(interception|fumble|punt|kickoff|blocked)\b.*\breturn|\breturn\b/.test(text)) return 'leap'
+  if (/\bpass from\b/.test(text)) return 'special'
+  return 'combo'
+}
+
+function calloutFor(move: FightMove, text: string): string | null {
+  if (move === 'leap') {
+    const t = text.toLowerCase()
+    if (/interception/.test(t)) return 'Pick Six!'
+    if (/fumble/.test(t)) return 'Scoop & Score!'
+    return 'Return Strike!'
+  }
+  return CALLOUTS[move] ?? null
+}
 
 function periodLabel(period: number): string {
   return period <= 4 ? `Q${period}` : period === 5 ? 'OT' : `${period - 4}OT`
@@ -142,8 +177,11 @@ export function buildFightScript({
     if (!attacker) continue
     const points = attacker === 'home' ? homePts : awayPts
     const when = play.period ? `${periodLabel(play.period)} ${play.clock}`.trim() : ''
+    const move = classifyMove(play, points)
     steps.push({
       attacker,
+      move,
+      callout: calloutFor(move, play.text),
       points,
       label: `${play.type ? `${play.type} ` : ''}+${points}`,
       text: [when, play.text.trim()].filter(Boolean).join(' · '),
@@ -155,6 +193,8 @@ export function buildFightScript({
 
   steps.push({
     attacker: winner,
+    move: 'finisher',
+    callout: null,
     points: 0,
     label: 'K.O.',
     text: `Final: ${awayScore}-${homeScore}`,
