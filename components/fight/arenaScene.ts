@@ -8,6 +8,7 @@
 import * as THREE from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
+import { dressFighter, type Animator } from './fighterLook'
 
 export type Side = 'home' | 'away'
 
@@ -19,8 +20,15 @@ export type ClipName =
   | 'Hit_Head'
   | 'Death01'
   | 'Dance_Loop'
+  | 'Punch_Enter'
+  | 'Spell_Simple_Enter'
+  | 'Spell_Simple_Shoot'
+  | 'Jump_Start'
+  | 'Jump_Loop'
+  | 'Jump_Land'
 
 export interface FighterLook {
+  id: string
   color: string // hex without '#', as ESPN sends it
   altColor: string
   logo: string
@@ -30,8 +38,15 @@ export interface Arena {
   // Crossfade a fighter into a clip; resolves the clip's length in
   // real-time seconds (accounting for slow motion).
   play(side: Side, clip: ClipName, opts?: { once?: boolean; fade?: number }): number
-  // Jump a clip straight to its last frame (used by Skip).
-  pose(side: Side, clip: ClipName): void
+  // Freeze a fighter on one frame of a clip (default: its last frame).
+  pose(side: Side, clip: ClipName, at?: number): void
+  // Fists-up fighting stance, bouncing on the balls of the feet.
+  stance(side: Side, fade?: number): void
+  // Jump in an arc (for leaping attacks).
+  hop(side: Side, height: number, seconds: number): void
+  // Energy blast from one fighter at the other, in the attacker's team
+  // color; resolves when it hits.
+  blast(from: Side): Promise<void>
   // Slide a fighter toward (+) or away from (-) the other fighter.
   lunge(side: Side, amount: number, seconds: number): void
   // Sparks, flash and camera shake on the fighter taking the hit.
@@ -60,19 +75,6 @@ function loadModel(): Promise<GLTF> {
 
 const hex = (h: string, fallback: string) =>
   new THREE.Color(`#${/^[0-9a-f]{6}$/i.test(h) ? h : fallback}`)
-
-// Trim color for the mannequin's joints. ESPN's alternate color is often
-// white, black, or nearly the primary - fall back to a contrasting shade.
-function trimColor(look: FighterLook): THREE.Color {
-  const main = hex(look.color, '555555')
-  const alt = hex(look.altColor, 'dddddd')
-  const diff =
-    Math.abs(main.r - alt.r) + Math.abs(main.g - alt.g) + Math.abs(main.b - alt.b)
-  if (diff > 0.35) return alt
-  const hsl = { h: 0, s: 0, l: 0 }
-  main.getHSL(hsl)
-  return new THREE.Color().setHSL(hsl.h, hsl.s * 0.6, hsl.l > 0.5 ? 0.15 : 0.88)
-}
 
 function canvasTexture(
   w: number,
@@ -164,21 +166,18 @@ function glowTexture(): THREE.CanvasTexture {
   })
 }
 
-function findBone(root: THREE.Object3D, name: string): THREE.Object3D | null {
-  // GLTFLoader strips '.' from node names ("DEF-spine.003" -> "DEF-spine003").
-  return (
-    root.getObjectByName(name) ??
-    root.getObjectByName(name.replace(/\./g, '')) ??
-    null
-  )
-}
-
 interface Fighter {
   root: THREE.Group
   mixer: THREE.AnimationMixer
   actions: Map<string, THREE.AnimationAction>
   current: THREE.AnimationAction | null
   mainMaterial: THREE.MeshStandardMaterial
+  animators: Animator[]
+  bouncing: boolean
+  bouncePhase: number
+  hopHeight: number
+  hopT: number
+  hopDur: number
   baseX: number
   lungeFrom: number
   lungeTo: number
@@ -286,74 +285,24 @@ export async function createArena(
   function buildFighter(side: Side): Fighter {
     const look = looks[side]
     const root = cloneSkinned(gltf.scene) as THREE.Group
-    const mainMaterial = new THREE.MeshStandardMaterial({
-      color: hex(look.color, '777777'),
-      roughness: 0.48,
-      metalness: 0.08,
-    })
-    const jointMaterial = new THREE.MeshStandardMaterial({
-      color: trimColor(look),
-      roughness: 0.35,
-      metalness: 0.25,
-    })
-    root.traverse((obj) => {
-      const mesh = obj as THREE.SkinnedMesh
-      if (!mesh.isMesh) return
-      mesh.castShadow = true
-      mesh.frustumCulled = false
-      const name = (mesh.material as THREE.Material).name
-      mesh.material = name === 'M_Joints' ? jointMaterial : mainMaterial
-    })
-
-    // Team logo on the chest, riding the upper-spine bone so it follows
-    // every punch and fall.
-    const chest = findBone(root, 'DEF-spine.003')
-    if (look.logo && chest) {
-      const logoMaterial = new THREE.MeshStandardMaterial({
-        transparent: true,
-        alphaTest: 0.1,
-        roughness: 0.6,
-        polygonOffset: true,
-        polygonOffsetFactor: -4,
-      })
-      textureLoader.load(look.logo, (tex) => {
-        tex.colorSpace = THREE.SRGBColorSpace
-        logoMaterial.map = tex
-        logoMaterial.needsUpdate = true
-      })
-      // White patch behind the logo (with a trim-colored ring) so logos
-      // that match the team's own color - Texas on burnt orange - still
-      // stand out.
-      const ring = new THREE.Mesh(
-        new THREE.CircleGeometry(0.165, 40),
-        new THREE.MeshStandardMaterial({
-          color: trimColor(look),
-          roughness: 0.5,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-        })
-      )
-      ring.position.set(0, 0.04, 0.152)
-      const patch = new THREE.Mesh(
-        new THREE.CircleGeometry(0.15, 40),
-        new THREE.MeshStandardMaterial({
-          color: '#f4f4f2',
-          roughness: 0.55,
-          polygonOffset: true,
-          polygonOffsetFactor: -3,
-        })
-      )
-      patch.position.set(0, 0.04, 0.154)
-      const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24), logoMaterial)
-      badge.position.set(0, 0.04, 0.156)
-      chest.add(ring, patch, badge)
-    }
+    // The home fighter is the away fighter's mirror image (as in 2D
+    // fighting games), so both show the camera the same side of the chest
+    // in their stance.
+    const mirrored = side === 'home'
+    const { material: mainMaterial, animators } = dressFighter(
+      root,
+      look,
+      -1,
+      textureLoader,
+      mirrored
+    )
 
     const baseX = side === 'away' ? -STANCE_X : STANCE_X
     root.position.x = baseX
     // Squared up to each other but turned ~25 degrees toward the camera,
     // so the chest logos read.
     root.rotation.y = side === 'away' ? Math.PI / 2 - TURN : -Math.PI / 2 + TURN
+    if (mirrored) root.scale.x = -1
     scene.add(root)
 
     const mixer = new THREE.AnimationMixer(root)
@@ -366,6 +315,12 @@ export async function createArena(
       actions,
       current: null,
       mainMaterial,
+      animators,
+      bouncing: false,
+      bouncePhase: side === 'away' ? 0 : 1.3,
+      hopHeight: 0,
+      hopT: 1,
+      hopDur: 1,
       baseX,
       lungeFrom: baseX,
       lungeTo: baseX,
@@ -395,6 +350,54 @@ export async function createArena(
     sprite.visible = false
     scene.add(sprite)
     particles.push({ sprite, velocity: new THREE.Vector3(), life: 0 })
+  }
+
+  // --- Energy blast (passing touchdowns): a glowing orb in the
+  // attacker's color with a spray of trailing sparks.
+  const blastColor = (side: Side) => {
+    const c = hex(looks[side].color, '66ccff')
+    const hsl = { h: 0, s: 0, l: 0 }
+    c.getHSL(hsl)
+    return new THREE.Color().setHSL(hsl.h, Math.max(hsl.s, 0.75), Math.max(hsl.l, 0.58))
+  }
+  const blastCore = new THREE.Mesh(
+    new THREE.SphereGeometry(0.075, 16, 12),
+    new THREE.MeshBasicMaterial({ color: '#ffffff' })
+  )
+  const blastGlow = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: glow, blending: THREE.AdditiveBlending, depthWrite: false })
+  )
+  blastGlow.scale.setScalar(0.7)
+  const blastHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glow,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      opacity: 0.55,
+    })
+  )
+  blastHalo.scale.setScalar(1.05)
+  const blastLight = new THREE.PointLight('#ffffff', 0, 3, 1.5)
+  const blastGroup = new THREE.Group()
+  blastGroup.add(blastCore, blastGlow, blastHalo, blastLight)
+  blastGroup.visible = false
+  scene.add(blastGroup)
+  let blast: {
+    from: Side
+    dir: number
+    targetX: number
+    color: THREE.Color
+    resolve: () => void
+  } | null = null
+
+  function emitSpark(at: THREE.Vector3, color: THREE.Color | string, velocity: THREE.Vector3, life: number) {
+    const p = particles.find((q) => q.life <= 0)
+    if (!p) return
+    p.life = life
+    p.sprite.visible = true
+    p.sprite.position.copy(at)
+    p.sprite.material.color.set(color)
+    p.velocity.copy(velocity)
   }
 
   // --- Camera rig
@@ -434,12 +437,23 @@ export async function createArena(
   function tick(timestamp?: number) {
     frame = requestAnimationFrame(tick)
     timer.update(timestamp)
-    const realDt = Math.min(timer.getDelta(), 0.05)
+    // The first rAF timestamp can predate the Timer's own start, giving a
+    // negative delta - which makes a LoopOnce clip "finish" at frame 0
+    // (the stance would freeze arms-down). Never step backward.
+    const realDt = THREE.MathUtils.clamp(timer.getDelta(), 0, 0.05)
     const dt = realDt * timeScale
     elapsed += realDt
 
     for (const f of Object.values(fighters)) {
       f.mixer.update(dt)
+      for (const animate of f.animators) animate(elapsed)
+      // Fighting-game bounce in the stance, plus any jump arc.
+      let y = f.bouncing ? 0.03 * (0.5 - 0.5 * Math.cos(elapsed * 12 + f.bouncePhase)) : 0
+      if (f.hopT < 1) {
+        f.hopT = Math.min(1, f.hopT + dt / f.hopDur)
+        y += 4 * f.hopHeight * f.hopT * (1 - f.hopT)
+      }
+      f.root.position.y = y
       if (f.lungeT < 1) {
         f.lungeT = Math.min(1, f.lungeT + realDt / f.lungeDur)
         const e = 1 - Math.pow(1 - f.lungeT, 3)
@@ -448,6 +462,40 @@ export async function createArena(
       if (f.flash > 0) {
         f.flash = Math.max(0, f.flash - realDt * 4)
         f.mainMaterial.emissive.setRGB(f.flash, f.flash, f.flash)
+      }
+    }
+
+    if (blast) {
+      const step = 1.9 * dt * blast.dir
+      blastGroup.position.x += step
+      const pulse = 1 + Math.sin(elapsed * 40) * 0.12
+      blastGlow.scale.setScalar(0.7 * pulse)
+      blastHalo.scale.setScalar(1.25 / pulse)
+      emitSpark(
+        blastGroup.position,
+        Math.random() < 0.5 ? blast.color : '#ffffff',
+        new THREE.Vector3(-blast.dir * (0.4 + Math.random()), (Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 0.8),
+        0.45
+      )
+      if ((blastGroup.position.x - blast.targetX) * blast.dir >= 0) {
+        const done = blast
+        blast = null
+        blastGroup.visible = false
+        blastLight.intensity = 0
+        // Burst of team-colored sparks where it lands.
+        for (let i = 0; i < 26; i++) {
+          emitSpark(
+            blastGroup.position,
+            i % 3 === 0 ? '#ffffff' : done.color,
+            new THREE.Vector3(
+              done.dir * (Math.random() * 2.6),
+              (Math.random() - 0.35) * 3,
+              (Math.random() - 0.5) * 2.6
+            ),
+            0.9 + Math.random() * 0.3
+          )
+        }
+        done.resolve()
       }
     }
 
@@ -469,7 +517,7 @@ export async function createArena(
     const sway = Math.sin(elapsed * 0.35) * 0.18
     camera.position.set(
       camTarget.x + sway + (Math.random() - 0.5) * shake * 0.12,
-      camTarget.y + 0.35 + (Math.random() - 0.5) * shake * 0.12,
+      camTarget.y + 0.2 + (Math.random() - 0.5) * shake * 0.12,
       camTarget.z + camDistance
     )
     camera.lookAt(camTarget)
@@ -498,12 +546,41 @@ export async function createArena(
       }
       action.play()
       f.current = action
+      f.bouncing = false
       return action.getClip().duration / timeScale
     },
-    pose(side, clip) {
+    stance(side, fade = 0.2) {
+      arena.play(side, 'Punch_Enter', { once: true, fade })
+      fighters[side].bouncing = true
+    },
+    hop(side, height, seconds) {
+      const f = fighters[side]
+      f.hopHeight = height
+      f.hopT = 0
+      f.hopDur = Math.max(0.05, seconds)
+    },
+    blast(from) {
+      const f = fighters[from]
+      const dir = from === 'away' ? 1 : -1
+      const target = fighters[from === 'away' ? 'home' : 'away']
+      const color = blastColor(from)
+      blastGlow.material.color.copy(color)
+      blastHalo.material.color.copy(color)
+      blastLight.color.copy(color)
+      blastLight.intensity = 6
+      blastGroup.position.set(f.root.position.x + dir * 0.42, 1.36, 0.06)
+      blastGroup.visible = true
+      return new Promise<void>((resolve) => {
+        blast = { from, dir, targetX: target.root.position.x - dir * 0.12, color, resolve }
+      })
+    },
+    pose(side, clip, at) {
       arena.play(side, clip, { once: true, fade: 0 })
       const action = fighters[side].actions.get(clip)
-      if (action) action.time = action.getClip().duration
+      if (action) {
+        action.time = at ?? action.getClip().duration
+        action.paused = true
+      }
     },
     lunge(side, amount, seconds) {
       const f = fighters[side]
@@ -571,8 +648,15 @@ export async function createArena(
         f.mainMaterial.emissive.setRGB(0, 0, 0)
         f.mixer.stopAllAction()
         f.current = null
-        arena.play(side, 'Idle_Loop', { fade: 0 })
+        f.hopT = 1
+        arena.stance(side, 0)
       }
+      if (blast) {
+        blast.resolve()
+        blast = null
+      }
+      blastGroup.visible = false
+      blastLight.intensity = 0
       for (const p of particles) {
         p.life = 0
         p.sprite.visible = false
@@ -599,10 +683,7 @@ export async function createArena(
     },
   }
 
-  // Offset the two idles so the fighters don't bob in lockstep.
   arena.reset()
-  const awayIdle = fighters.away.actions.get('Idle_Loop')
-  if (awayIdle) awayIdle.time = 1.1
 
   return arena
 }

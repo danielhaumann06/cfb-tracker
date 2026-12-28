@@ -106,8 +106,8 @@ export function FightArena({
     import('./arenaScene')
       .then(({ createArena }) =>
         createArena(hostRef.current!, {
-          home: { color: home.color, altColor: home.altColor, logo: home.logo },
-          away: { color: away.color, altColor: away.altColor, logo: away.logo },
+          home: { id: home.id, color: home.color, altColor: home.altColor, logo: home.logo },
+          away: { id: away.id, color: away.color, altColor: away.altColor, logo: away.logo },
         })
       )
       .then((a) => {
@@ -129,7 +129,7 @@ export function FightArena({
       arena?.dispose()
       arenaRef.current = null
     }
-  }, [home.color, home.altColor, home.logo, away.color, away.altColor, away.logo])
+  }, [home.id, home.color, home.altColor, home.logo, away.id, away.color, away.altColor, away.logo])
 
   const showBanner = useCallback((text: string, kind: Banner['kind'] = 'normal') => {
     setBanner({ text, kind, key: Math.random() })
@@ -219,37 +219,76 @@ export function FightArena({
 
       setCaption(step.text)
       setPeriod(step.text.split(' · ')[0]?.match(/^(Q\d|\d?OT)/)?.[0] ?? '')
+      if (step.callout) showBanner(step.callout, 'small')
 
-      // Touchdowns land a two-punch combo; everything else a single shot.
-      const punches: ClipName[] =
-        step.points >= 6 ? ['Punch_Jab', 'Punch_Cross'] : [jabNext ? 'Punch_Jab' : 'Punch_Cross']
-      jabNext = !jabNext
-
-      arena.lunge(step.attacker, 0.16, 0.18)
-      for (let i = 0; i < punches.length; i++) {
-        const last = i === punches.length - 1
-        const dur = arena.play(step.attacker, punches[i], { once: true, fade: 0.08 })
-        await wait(dur * 1000 * 0.4)
-        if (!alive()) return
-        arena.play(defender, punches[i] === 'Punch_Jab' ? 'Hit_Head' : 'Hit_Chest', {
-          once: true,
-          fade: 0.05,
-        })
-        arena.impact(defender, Math.min(1, 0.35 + step.points / 10))
-        if (last) {
+      // Land a hit on the defender; the last hit of a move updates health.
+      const land = (clip: ClipName, strength: number, final: boolean) => {
+        arena.play(defender, clip, { once: true, fade: 0.05 })
+        arena.impact(defender, strength)
+        if (final) {
           setHealth({ home: step.homeHealth, away: step.awayHealth })
-          setPopups((p) => [
-            ...p.slice(-3),
-            { side: defender, text: step.label, key: Math.random() },
-          ])
+          setPopups((p) => [...p.slice(-3), { side: defender, text: step.label, key: Math.random() }])
         }
-        await wait(dur * 1000 * (last ? 0.55 : 0.35))
+      }
+      const strength = Math.min(1, 0.35 + step.points / 10)
+
+      if (step.move === 'special') {
+        // Passing TD: hop back to make room, charge up, throw an energy blast.
+        arena.lunge(step.attacker, -0.4, 0.35)
+        arena.hop(step.attacker, 0.12, 0.35)
+        const charge = arena.play(step.attacker, 'Spell_Simple_Enter', { once: true, fade: 0.1 })
+        await wait(charge * 1000 * 0.9)
         if (!alive()) return
+        arena.play(step.attacker, 'Spell_Simple_Shoot', { once: true, fade: 0.06 })
+        await wait(120)
+        if (!alive()) return
+        await arena.blast(step.attacker)
+        if (!alive()) return
+        land('Hit_Chest', 1.1, true)
+        arena.lunge(defender, -0.2, 0.22)
+        await wait(700)
+        if (!alive()) return
+        arena.lunge(defender, 0, 0.5)
+        arena.stance(step.attacker, 0.2)
+        await wait(250)
+        if (!alive()) return
+      } else if (step.move === 'leap') {
+        // Defensive/return TD: a jumping strike out of nowhere.
+        arena.play(step.attacker, 'Jump_Loop', { fade: 0.08 })
+        arena.hop(step.attacker, 0.5, 0.62)
+        arena.lunge(step.attacker, 0.24, 0.62)
+        await wait(420)
+        if (!alive()) return
+        const dur = arena.play(step.attacker, 'Punch_Cross', { once: true, fade: 0.06 })
+        await wait(dur * 1000 * 0.36)
+        if (!alive()) return
+        land('Hit_Head', 1, true)
+        await wait(dur * 1000 * 0.6)
+        if (!alive()) return
+      } else {
+        // Rushing TD: three-hit combo. Field goals etc.: a single strike.
+        const punches: ClipName[] =
+          step.move === 'combo'
+            ? ['Punch_Jab', 'Punch_Jab', 'Punch_Cross']
+            : [jabNext ? 'Punch_Jab' : 'Punch_Cross']
+        jabNext = !jabNext
+        arena.lunge(step.attacker, 0.16, 0.18)
+        for (let i = 0; i < punches.length; i++) {
+          const last = i === punches.length - 1
+          const dur = arena.play(step.attacker, punches[i], { once: true, fade: 0.08 })
+          await wait(dur * 1000 * (i === 0 ? 0.4 : 0.32))
+          if (!alive()) return
+          land(punches[i] === 'Punch_Jab' ? 'Hit_Head' : 'Hit_Chest', last ? strength : 0.4, last)
+          await wait(dur * 1000 * (last ? 0.55 : 0.22))
+          if (!alive()) return
+        }
       }
       arena.lunge(step.attacker, 0, 0.35)
-      arena.play(step.attacker, 'Idle_Loop', { fade: 0.25 })
-      arena.play(defender, 'Idle_Loop', { fade: 0.3 })
+      arena.stance(step.attacker, 0.25)
+      arena.stance(defender, 0.3)
       await wait(650)
+      if (!alive()) return
+      setBanner(null)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [script, title, showBanner])
